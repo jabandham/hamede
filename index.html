@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Anti-Screenshot Game</title>
+    <style>
+        /* Fill the entire browser window */
+        body, html { 
+            margin: 0; 
+            padding: 0; 
+            width: 100%; 
+            height: 100%; 
+            overflow: hidden; 
+            background: #fff; 
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* Canvas expands to fill, but maintains pixelated rendering */
+        canvas { 
+            display: block;
+            width: 100vw; 
+            height: 100vh; 
+            image-rendering: pixelated; 
+            image-rendering: crisp-edges;
+        }
+
+        #ui { 
+            position: absolute; 
+            top: 20px; 
+            left: 20px; 
+            color: #555; 
+            background: rgba(255,255,255,0.8); 
+            padding: 15px; 
+            pointer-events: none; 
+            font-family: 'Courier New', monospace; 
+            font-size: 14px; 
+            border: 1px solid #eee;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <b>Anti-Screenshot</b> Game <br>
+        Made in CCMS<br>
+        Try to screenshot this boi
+    </div>
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+// Game Resolution (Low res for that QR look, regardless of screen size)
+const internalResW = 320;
+const internalResH = 240;
+canvas.width = internalResW;
+canvas.height = internalResH;
+
+const map = [
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    [1,0,0,0,0,0,0,1,0,0,0,0,0,0,1],
+    [1,0,1,1,1,1,0,1,0,1,1,1,1,0,1],
+    [1,0,1,0,0,0,0,0,0,1,0,0,0,0,1],
+    [1,0,1,0,1,1,1,1,1,1,0,1,1,0,1],
+    [1,0,0,0,1,0,0,0,0,0,0,1,0,0,1],
+    [1,1,1,0,1,0,1,1,1,1,0,1,0,1,1],
+    [1,0,0,0,0,0,1,0,0,0,0,0,0,0,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+];
+
+const player = { x: 1.5, y: 1.5, dir: 0 };
+const keys = {};
+let scrollOffset = 0;
+
+// Unified Noise Generator (25/75 Ratio)
+const noiseSize = 512; // Larger noise buffer to prevent tiling artifacts
+const unifiedNoise = Array.from({length: noiseSize * noiseSize}, () => {
+    return Math.random() < 0.25 ? 0 : 255;
+});
+
+document.addEventListener('keydown', e => keys[e.code] = true);
+document.addEventListener('keyup', e => keys[e.code] = false);
+
+// Handle window resizing
+window.addEventListener('resize', () => {
+    // Keep internal resolution the same to preserve the pixel aesthetic
+    canvas.style.width = window.innerWidth + 'px';
+    canvas.style.height = window.innerHeight + 'px';
+});
+
+function update() {
+    const moveSpeed = 0.05;
+    const rotSpeed = 0.06;
+
+    let dx = 0, dy = 0;
+    if (keys['KeyW']) { dx += Math.cos(player.dir) * moveSpeed; dy += Math.sin(player.dir) * moveSpeed; }
+    if (keys['KeyS']) { dx -= Math.cos(player.dir) * moveSpeed; dy -= Math.sin(player.dir) * moveSpeed; }
+    if (keys['KeyA']) player.dir -= rotSpeed;
+    if (keys['KeyD']) player.dir += rotSpeed;
+
+    if (map[Math.floor(player.y)][Math.floor(player.x + dx)] === 0) player.x += dx;
+    if (map[Math.floor(player.y + dy)][Math.floor(player.x)] === 0) player.y += dy;
+    
+    scrollOffset += 1.8; 
+}
+
+function draw() {
+    const imageData = ctx.createImageData(internalResW, internalResH);
+    const data = imageData.data;
+    const fov = Math.PI / 3;
+
+    for (let x = 0; x < internalResW; x++) {
+        const rayAngle = (player.dir - fov/2) + (x / internalResW) * fov;
+        let dist = 0, hit = false;
+        const eyeX = Math.cos(rayAngle), eyeY = Math.sin(rayAngle);
+
+        while (!hit && dist < 15) {
+            dist += 0.05;
+            const tx = Math.floor(player.x + eyeX * dist);
+            const ty = Math.floor(player.y + eyeY * dist);
+            if (ty < 0 || ty >= map.length || tx < 0 || tx >= map[0].length || map[ty][tx] === 1) hit = true;
+        }
+        
+        // Perspective correction
+        const correctedDist = dist * Math.cos(rayAngle - player.dir);
+        const wallHeight = internalResH / correctedDist;
+        const ceiling = (internalResH - wallHeight) / 2;
+        const floor = (internalResH + wallHeight) / 2;
+
+        for (let y = 0; y < internalResH; y++) {
+            const pIdx = (y * internalResW + x) * 4;
+            let finalColor = 255; 
+
+            if (y > ceiling && y < floor) {
+                // PART 2: WALLS (REVERSED: NOW FLOWING)
+                const moveY = Math.floor(y + scrollOffset) % noiseSize;
+                const dynamicIdx = (moveY * noiseSize + (x % noiseSize));
+                finalColor = unifiedNoise[dynamicIdx];
+            } else {
+                // PART 1: GROUND/SKY (REVERSED: NOW STATIONARY)
+                const staticIdx = (y * noiseSize + (x % noiseSize)) % (noiseSize * noiseSize);
+                finalColor = unifiedNoise[staticIdx];
+            }
+
+            data[pIdx] = data[pIdx+1] = data[pIdx+2] = finalColor;
+            data[pIdx+3] = 255;
+        }
+    }
+    ctx.putImageData(imageData, 0, 0);
+}
+
+function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
